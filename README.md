@@ -36,8 +36,7 @@ Control any **Google TV** or **Android TV** (Chromecast with Google TV, Google T
 | **Toggle Mute**                   | `M`                                    | —                            |
 | **Toggle Captions (CC)**          | `C`                                    | —                            |
 | **HDMI Input Switcher**           | `I` _(or `1`–`4` for HDMI 1–4)_        | `⌥ + I`                      |
-| **TV Settings**                   | `O`                                    | `⌥ + S`                      |
-| **Quick Settings / Inputs Panel** | `⇧ + O` / `⇧ + H`                      | `⌥ + H` _(Hold Home)_        |
+| **TV Quick Settings & Inputs**    | `O` / `⇧ + H`                          | `⌥ + S`                      |
 | **Sleep / Wake Power**            | `P`                                    | `⌥ + P`                      |
 | **Search Apps or Type on TV**     | `/`                                    | `⌘ + T`                      |
 | **Paste Mac Clipboard to TV**     | —                                      | `⌘ + ⇧ + V`                  |

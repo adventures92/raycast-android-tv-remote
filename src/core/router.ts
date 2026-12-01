@@ -219,7 +219,9 @@ export async function executeSmartSystemAction(
       ownClient = true;
     }
     try {
-      await client.sendAction("settings");
+      // Google TV & Xiaomi/TCL firmwares ignore raw KEYCODE_SETTINGS (176) over Remote v2,
+      // whereas Long-Press Home (`KEYCODE_HOME` held 650ms) reliably opens Quick Settings & Inputs!
+      await client.sendAction("long_home");
     } finally {
       if (ownClient) client.disconnect();
     }

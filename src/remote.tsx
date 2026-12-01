@@ -832,16 +832,11 @@ export default function RemoteCommand() {
             id="cmd-settings"
             title="TV Settings"
             icon={{ source: Icon.Gear, tintColor: Color.SecondaryText }}
-            accessories={[{ tag: "O  •  ⇧H" }]}
+            accessories={[{ tag: "O  /  ⌥S" }]}
             detail={sharedDetailPane}
             actions={
               <ActionPanel>
-                <Action title="Open TV Settings" icon={Icon.Gear} onAction={() => sendKey("settings")} />
-                <Action
-                  title="Open Quick Settings Drawer (Hold Home)"
-                  icon={Icon.Sidebar}
-                  onAction={() => sendKey("long_home")}
-                />
+                <Action title="Open Quick Settings & Inputs" icon={Icon.Gear} onAction={() => sendKey("settings")} />
                 <Action title="Open OEM Menu Overlay" icon={Icon.List} onAction={() => sendKey("menu")} />
                 {renderGlobalShortcuts()}
               </ActionPanel>
