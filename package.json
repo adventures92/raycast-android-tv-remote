@@ -204,7 +204,7 @@
       "description": "Primary single-key directional layout inside the Remote view (Option + Arrow keys always work).",
       "data": [
         {
-          "title": "WASD + Space / B / G / M (Standard)",
+          "title": "WASD + Space / B / H / M (Standard)",
           "value": "wasd"
         },
         {

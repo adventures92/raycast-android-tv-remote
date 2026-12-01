@@ -66,6 +66,7 @@ const ACTION_LABELS: Partial<Record<RemoteActionName, string>> = {
   rewind: "⏪ Rewind",
   fast_forward: "⏩ Fast-Fwd",
   tv_input: "HDMI Input",
+  settings: "⚙ Settings",
   wakeup: "⚡ Wake",
   sleep: "☾ Sleep",
 };
@@ -302,6 +303,8 @@ export default function RemoteCommand() {
       e: "select",
       f: "select",
       q: "back",
+      h: "home",
+      g: "home",
     };
     const hjklMap: Record<string, RemoteActionName> = {
       k: "up",
@@ -311,11 +314,11 @@ export default function RemoteCommand() {
       e: "select",
       f: "select",
       q: "back",
+      g: "home",
     };
     const sharedMap: Record<string, RemoteActionName> = {
       " ": "play_pause",
       b: "back",
-      g: "home",
       m: "mute",
       "=": "volume_up",
       "+": "volume_up",
@@ -326,6 +329,7 @@ export default function RemoteCommand() {
       ".": "fast_forward",
       c: "captions",
       i: "tv_input",
+      o: "settings",
       p: liveState?.poweredOn === false ? "wakeup" : "sleep",
     };
 
@@ -422,8 +426,8 @@ export default function RemoteCommand() {
 
   const keys =
     prefs.keyLayout === "hjkl"
-      ? { up: "K", down: "J", left: "H", right: "L" }
-      : { up: "W", down: "S", left: "A", right: "D" };
+      ? { up: "K", down: "J", left: "H", right: "L", home: "G" }
+      : { up: "W", down: "S", left: "A", right: "D", home: "H" };
 
   const sharedDetailPane = (
     <List.Item.Detail
@@ -484,6 +488,18 @@ export default function RemoteCommand() {
           icon={Icon.House}
           shortcut={{ modifiers: ["cmd", "shift"], key: "h" }}
           onAction={() => sendKey("home")}
+        />
+        <Action
+          title="TV Settings"
+          icon={Icon.Gear}
+          shortcut={{ modifiers: ["opt"], key: "s" }}
+          onAction={() => sendKey("settings")}
+        />
+        <Action
+          title={poweredOn ? "Put TV to Sleep" : "Wake TV"}
+          icon={Icon.Power}
+          shortcut={{ modifiers: ["opt"], key: "p" }}
+          onAction={() => sendKey(poweredOn ? "sleep" : "wakeup")}
         />
       </ActionPanel.Section>
 
@@ -560,7 +576,7 @@ export default function RemoteCommand() {
       searchBarPlaceholder={
         mode === "search"
           ? `Filter TV apps or type text for ${displayTvName ?? "TV"} (⌘T back to Remote Keys)…`
-          : `${keys.up}${keys.left}${keys.down}${keys.right} Move • E/↵ OK • Q Back • G Home • Space Play • / Search & Type`
+          : `${keys.up}${keys.left}${keys.down}${keys.right} Move • E/↵ OK • Q Back • ${keys.home} Home • O Settings • P Power • / Search`
       }
       searchBarAccessory={
         <List.Dropdown
@@ -701,7 +717,7 @@ export default function RemoteCommand() {
             id="cmd-home"
             title="Home Screen"
             icon={{ source: Icon.House, tintColor: Color.SecondaryText }}
-            accessories={[{ tag: "G" }]}
+            accessories={[{ tag: keys.home }]}
             detail={sharedDetailPane}
             actions={
               <ActionPanel>
@@ -765,12 +781,28 @@ export default function RemoteCommand() {
           />
         )}
 
+        {matchesFilter("Settings Options Preferences Wi-Fi Display Audio") && (
+          <List.Item
+            id="cmd-settings"
+            title="TV Settings"
+            icon={{ source: Icon.Gear, tintColor: Color.SecondaryText }}
+            accessories={[{ tag: "O  /  ⌥S" }]}
+            detail={sharedDetailPane}
+            actions={
+              <ActionPanel>
+                <Action title="Open TV Settings" icon={Icon.Gear} onAction={() => sendKey("settings")} />
+                {renderGlobalShortcuts()}
+              </ActionPanel>
+            }
+          />
+        )}
+
         {matchesFilter("Power Sleep Wake Standby Off On") && (
           <List.Item
             id="cmd-power"
             title={poweredOn ? "Put TV to Sleep" : "Wake TV"}
             icon={{ source: Icon.Power, tintColor: poweredOn ? Color.Orange : Color.Green }}
-            accessories={[{ tag: "P" }]}
+            accessories={[{ tag: "P  /  ⌥P" }]}
             detail={sharedDetailPane}
             actions={
               <ActionPanel>

@@ -186,6 +186,17 @@ export default function MenuBarCommand() {
 
           <MenuBarExtra.Section title="Power & Rooms">
             <MenuBarExtra.Item
+              title="TV Settings"
+              icon={Icon.Gear}
+              onAction={async () => {
+                try {
+                  await dispatchQuickRemoteAction("settings", activeTv);
+                } catch (err) {
+                  await showFailureToast(err, { title: "Failed to open TV Settings" });
+                }
+              }}
+            />
+            <MenuBarExtra.Item
               title="Wake TV"
               icon={Icon.Bolt}
               onAction={async () => {

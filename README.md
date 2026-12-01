@@ -4,7 +4,7 @@ Control any **Google TV** or **Android TV** (Chromecast with Google TV, Google T
 
 ## Features
 
-- **Instant Keyboard-First Remote (`<10ms`):** Native split-pane Raycast Command Center with a non-scrollable, theme-adaptive interactive remote map, live audio/playback telemetry, and ergonomic one-handed keys (`WASD` / `HJKL` + `E` OK + `Q` Back + `G` Home + `Space` Play).
+- **Instant Keyboard-First Remote (`<10ms`):** Native split-pane Raycast Command Center with a non-scrollable, theme-adaptive interactive remote map, live audio/playback telemetry, and ergonomic one-handed keys (`WASD` / `HJKL` + `E` OK + `Q` Back + `H` Home + `O` Settings + `P` Power + `Space` Play).
 - **30-Second PIN Pairing:** Discovers TVs automatically over Bonjour (`_androidtvremote2._tcp` & `_googlecast._tcp`) with automatic subnet fallback when routers filter multicast, pairing via the standard 6-character TV PIN with SHA-256 certificate pinning.
 - **Scan Installed TV Apps & Widescreen Launcher:** Browse vivid `16:9` widescreen app cards, scan the **exact apps installed on your TV** via Wireless Debugging or Sony Bravia IP Control, and save favorite apps as 1-key **Raycast Quicklinks**.
 - **YouTube Direct Launch, Timestamps & Search:** Open any YouTube watch URL, Short, Live stream, playlist, clipboard link, or search query directly on Official YouTube or SmartTube — including custom timestamp playback.
@@ -29,12 +29,15 @@ Control any **Google TV** or **Android TV** (Chromecast with Google TV, Google T
 | **Select / OK**                   | `E` / `F` / `Return (↵)`               | `Return (↵)`                 |
 | **Long-Press Context Menu**       | —                                      | `⌥ + Return`                 |
 | **Back**                          | `Q` / `B`                              | `⌘ + [`                      |
-| **Home Screen**                   | `G`                                    | `⌘ + ⇧ + H`                  |
+| **Home Screen**                   | `H` _(or `G` in `HJKL`)_               | `⌘ + ⇧ + H`                  |
 | **Play / Pause**                  | `Space`                                | —                            |
 | **Rewind / Fast-Forward**         | `,` / `.`                              | —                            |
 | **Decrease / Increase Volume**    | `-` / `=`                              | —                            |
 | **Toggle Mute**                   | `M`                                    | —                            |
 | **Toggle Captions (CC)**          | `C`                                    | —                            |
+| **HDMI Input Switcher**           | `I`                                    | —                            |
+| **TV Settings**                   | `O`                                    | `⌥ + S`                      |
+| **Sleep / Wake Power**            | `P`                                    | `⌥ + P`                      |
 | **Search Apps or Type on TV**     | `/`                                    | `⌘ + T`                      |
 | **Paste Mac Clipboard to TV**     | —                                      | `⌘ + ⇧ + V`                  |
 | **Send Active Browser Tab**       | —                                      | `⌘ + B`                      |

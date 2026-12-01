@@ -33,6 +33,7 @@ type Input = {
     | "home"
     | "captions"
     | "tv_input"
+    | "settings"
     | "wakeup"
     | "sleep";
   /**
