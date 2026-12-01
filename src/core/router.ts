@@ -13,31 +13,30 @@ import { getOrCreateClientCertificate } from "../protocols/remote-v2/cert-gen";
 import { RemoteActionName, RemoteKeyCode } from "../protocols/remote-v2/keycodes";
 import { AtvRemoteClient, CertMismatchError } from "../protocols/remote-v2/remote-client";
 import {
-  LoungeQueueAction,
-  autoDiscoverYouTubeScreenId,
-  dispatchYouTubeQueueAction,
   isLikelyYouTubeUrl,
   normalizeYouTubeInput,
+  withYouTubeStartSeconds,
 } from "../protocols/youtube-lounge/lounge-client";
-import { TvAppDefinition, findAppByNameOrId, resolvePackageDisplayName } from "./app-catalog";
+import { TvAppDefinition, findExactApp, resolvePackageDisplayName } from "./app-catalog";
 import {
   CachedTvStatusSnapshot,
   UnifiedDeviceRecord,
   getScannedAppsForTv,
+  getSonyPsk,
   listCustomApps,
+  patchPairedTv,
   resolveActiveTv,
   setCachedStatusSnapshot,
-  upsertPairedTv,
 } from "./device-registry";
 import { discoverAndroidTvs } from "./discovery";
 import { lookupArpLanMac, orchestrateTvWake } from "./wake-engine";
 
-export interface ExtensionPreferences {
-  keyLayout: "wasd" | "hjkl";
-  youtubeClient: "official" | "smarttube";
-  showKeyHud?: boolean;
-  adbPath?: string;
-}
+const SMARTTUBE_PACKAGE_CANDIDATES = [
+  "com.liskovsoft.smarttubetv.beta",
+  "com.liskovsoft.smarttubetv",
+  "org.smarttube.stable",
+  "org.smarttube.beta",
+];
 
 export async function requireActiveTv(): Promise<UnifiedDeviceRecord> {
   const tv = await resolveActiveTv();
@@ -70,7 +69,11 @@ export async function connectResilientRemote(
     if (!tv.lanMac) {
       lookupArpLanMac(tv.endpoints.ip).then((mac) => {
         if (mac) {
-          upsertPairedTv({ ...tv, lanMac: mac, lastSeenAt: Date.now() }, false).catch(() => undefined);
+          patchPairedTv(tv.id, (latest) => ({
+            ...latest,
+            lanMac: mac,
+            lastSeenAt: Date.now(),
+          })).catch(() => undefined);
         }
       });
     }
@@ -83,7 +86,7 @@ export async function connectResilientRemote(
       );
       if (match && match.ip !== tv.endpoints.ip) {
         const lanMac = (await lookupArpLanMac(match.ip)) ?? tv.lanMac;
-        const healed: UnifiedDeviceRecord = {
+        const healedCandidate: UnifiedDeviceRecord = {
           ...tv,
           lanMac,
           endpoints: {
@@ -95,12 +98,60 @@ export async function connectResilientRemote(
           },
           lastSeenAt: Date.now(),
         };
-        await upsertPairedTv(healed, false);
-        const client = await attempt(healed, 1400);
-        return { client, updatedTv: healed };
+        // Verify the TV's pinned TLS server certificate FIRST before persisting any mDNS-discovered IP!
+        const client = await attempt(healedCandidate, 1400);
+        const saved =
+          (await patchPairedTv(tv.id, (latest) => ({
+            ...latest,
+            lanMac: lanMac ?? latest.lanMac,
+            endpoints: {
+              ...latest.endpoints,
+              ip: match.ip,
+              remotePort: match.remotePort,
+              pairingPort: match.pairingPort,
+              castPort: match.castPort,
+            },
+            lastSeenAt: Date.now(),
+          }))) ?? healedCandidate;
+        return { client, updatedTv: saved };
       }
     }
     throw firstErr;
+  }
+}
+
+/**
+ * Sets discrete idempotent Mute (`true`) or Unmute (`false`) state on a TV without blind toggling.
+ */
+export async function setTvMutedState(
+  targetTv: UnifiedDeviceRecord,
+  desiredMuted: boolean
+): Promise<{ tv: UnifiedDeviceRecord; method: string }> {
+  const cast = new CastV2Client(targetTv.endpoints.ip, targetTv.endpoints.castPort);
+  try {
+    await cast.setMuted(desiredMuted);
+    return { tv: targetTv, method: "CastV2 Volume Receiver" };
+  } catch {
+    // Fall back to Remote v2 only when telemetry confirms current mute state
+  } finally {
+    cast.disconnect();
+  }
+
+  const { client, updatedTv } = await connectResilientRemote(targetTv, 1300);
+  try {
+    await new Promise((r) => setTimeout(r, 80));
+    const currentMuted = client.state.volumeMuted;
+    if (currentMuted === undefined) {
+      throw new Error(
+        `${updatedTv.name} did not report its current mute state. Use 'toggle_mute' instead of discrete '${desiredMuted ? "mute" : "unmute"}'.`
+      );
+    }
+    if (currentMuted !== desiredMuted) {
+      await client.sendAction("mute");
+    }
+    return { tv: updatedTv, method: "Remote v2 Verified Mute" };
+  } finally {
+    client.disconnect();
   }
 }
 
@@ -127,10 +178,19 @@ export async function dispatchQuickRemoteAction(
     if (!res.ok) {
       throw new Error(`Could not wake ${tv.name}. Check that Networked Standby / Wake on Cast is enabled on the TV.`);
     }
-    if (res.updatedIp !== tv.endpoints.ip) {
-      await upsertPairedTv({ ...tv, endpoints: { ...tv.endpoints, ip: res.updatedIp } }, false);
+    let finalTv = tv;
+    if (res.updatedIp !== tv.endpoints.ip && tv.remoteServerCertSha256) {
+      // Only persist a wake-healed IP if it passed Remote v2 pinned-cert verification
+      if (res.methodUsed.includes("Remote Wakeup")) {
+        finalTv =
+          (await patchPairedTv(tv.id, (latest) => ({
+            ...latest,
+            endpoints: { ...latest.endpoints, ip: res.updatedIp },
+            lastSeenAt: Date.now(),
+          }))) ?? tv;
+      }
     }
-    return { tv, coalesced: false };
+    return { tv: finalTv, coalesced: false };
   }
 
   let latestTv = tv;
@@ -154,7 +214,7 @@ export async function dispatchQuickRemoteAction(
  *  1. If TV is on YouTube & user wants to submit a search (`pressEnter`), jumps directly to YouTube search results!
  *  2. If TV has an active Android `EditText` / Gboard (`imeActive && fieldCounter > 0`), uses fixed `RemoteImeBatchEdit(insert=1)`.
  *  3. If Wireless ADB is configured (`tv.endpoints.adbPort`), injects full symbols/case via `adb shell input text`.
- *  4. Otherwise emits paced `RemoteKeyInject` keycodes.
+ *  4. Otherwise emits lossless paced `RemoteKeyInject` keycodes (rejecting lossy case/symbols with clear guidance).
  */
 export async function deliverSmartTextToTv(
   text: string,
@@ -165,7 +225,7 @@ export async function deliverSmartTextToTv(
   } = {}
 ): Promise<{ method: string; tv: UnifiedDeviceRecord }> {
   const tv = opts.targetTv ?? (await requireActiveTv());
-  const prefs = getPreferenceValues<ExtensionPreferences>();
+  const prefs = getPreferenceValues<Preferences>();
 
   let ownClient = false;
   let client = opts.existingClient ?? null;
@@ -179,7 +239,6 @@ export async function deliverSmartTextToTv(
   }
 
   try {
-    // Wait 60ms on fresh connections so TV's initial RemoteImeKeyInject / ShowRequest arrives
     if (ownClient) {
       await new Promise((r) => setTimeout(r, 60));
     }
@@ -209,11 +268,11 @@ export async function deliverSmartTextToTv(
         await sendTextViaAdb(adbPath, updatedTv.endpoints.ip, text, updatedTv.endpoints.adbPort, opts.pressEnter);
         return { method: "Wireless ADB Input", tv: updatedTv };
       } catch {
-        // Fall through to Remote v2 keycodes if Wireless Debugging is sleeping
+        // Fall through to Remote v2 lossless keycodes if Wireless Debugging is sleeping
       }
     }
 
-    // 4. Paced Remote v2 KeyEvent injection
+    // 4. Paced Remote v2 KeyEvent injection (validates lossless lowercase/digit/punctuation map)
     await client.sendText(text, "replace");
     if (opts.pressEnter) {
       await client.sendKey(RemoteKeyCode.KEYCODE_ENTER);
@@ -231,10 +290,11 @@ export async function launchScannedTvApp(
   targetTv?: UnifiedDeviceRecord
 ): Promise<{ method: string; tv: UnifiedDeviceRecord }> {
   let tv = targetTv ?? (await requireActiveTv());
-  const prefs = getPreferenceValues<ExtensionPreferences>();
+  const prefs = getPreferenceValues<Preferences>();
 
   if (app.sonyLaunchUri) {
-    const ok = await launchSonyBraviaApp(tv.endpoints.ip, app.sonyLaunchUri, tv.sonyPsk);
+    const sonyPsk = await getSonyPsk(tv.id);
+    const ok = await launchSonyBraviaApp(tv.endpoints.ip, app.sonyLaunchUri, sonyPsk);
     if (ok) {
       return { method: "Sony Bravia Direct Control", tv };
     }
@@ -245,8 +305,11 @@ export async function launchScannedTvApp(
     try {
       const { connectedPort } = await launchScannedAppViaAdb(adbPath, tv.endpoints.ip, app, tv.endpoints.adbPort);
       if (connectedPort !== tv.endpoints.adbPort) {
-        tv = { ...tv, endpoints: { ...tv.endpoints, adbPort: connectedPort } };
-        await upsertPairedTv(tv, false);
+        tv =
+          (await patchPairedTv(tv.id, (latest) => ({
+            ...latest,
+            endpoints: { ...latest.endpoints, adbPort: connectedPort },
+          }))) ?? tv;
       }
       return { method: "Wireless ADB", tv };
     } catch {
@@ -332,7 +395,6 @@ export async function launchTvApp(
 }
 
 export interface OpenMediaOptions {
-  queueAction?: LoungeQueueAction;
   forceStartSeconds?: number;
   directMediaSrc?: string;
   mediaTitle?: string;
@@ -376,20 +438,28 @@ export async function openUrlOrMediaOnTv(
     throw new Error("Provide a URL, YouTube video, app name, or search query.");
   }
 
-  let tv = opts.targetTv ?? (await requireActiveTv());
-  const prefs = getPreferenceValues<ExtensionPreferences>();
+  const tv = opts.targetTv ?? (await requireActiveTv());
+  const prefs = getPreferenceValues<Preferences>();
 
-  // 1. Direct App Name match
-  if (!input.includes("://") && !input.includes(".") && !opts.queueAction) {
+  // 1. Direct Exact App Name / ID match
+  if (!input.includes("://") && !input.includes(".")) {
     const [scanned, allCustom] = await Promise.all([getScannedAppsForTv(tv.id), listCustomApps()]);
-    const scannedHit = scanned.find((s) => s.name.toLowerCase() === input.toLowerCase());
+    const scannedHit = scanned.find(
+      (s) => s.name.toLowerCase() === input.toLowerCase() || s.packageId.toLowerCase() === input.toLowerCase()
+    );
     if (scannedHit) {
       const res = await launchScannedTvApp(scannedHit, tv);
       return { summary: `Launched ${scannedHit.name} on ${res.tv.name}`, tv: res.tv };
     }
 
-    const matchedApp = allCustom.find((a) => a.name.toLowerCase() === input.toLowerCase()) ?? findAppByNameOrId(input);
-    if (matchedApp && matchedApp.name.toLowerCase() === input.toLowerCase()) {
+    const matchedApp =
+      allCustom.find(
+        (a) =>
+          a.id === input.toLowerCase() ||
+          a.name.toLowerCase() === input.toLowerCase() ||
+          a.packageId.toLowerCase() === input.toLowerCase()
+      ) ?? findExactApp(input);
+    if (matchedApp) {
       const res = await launchTvApp(matchedApp, tv);
       return { summary: `Launched ${matchedApp.name} on ${res.tv.name}`, tv: res.tv };
     }
@@ -398,66 +468,70 @@ export async function openUrlOrMediaOnTv(
   // 2. YouTube URLs or plain-text YouTube search queries
   const isUrl = /^https?:\/\//i.test(input) || /^[a-z][a-z0-9+.-]*:\/\//i.test(input);
   if (isLikelyYouTubeUrl(input) || !isUrl) {
-    const yt = normalizeYouTubeInput(input);
-    const startSec = opts.forceStartSeconds ?? yt.startSeconds;
-    const queueMode = opts.queueAction ?? "play_now";
+    const yt = withYouTubeStartSeconds(normalizeYouTubeInput(input), opts.forceStartSeconds);
+    const startSec = yt.startSeconds;
+    const adbPath = resolveAdbBinaryPath(prefs.adbPath);
 
-    // Use YouTube Lounge MDX for queue controls OR when exact timestamp seek (`startSec`) is needed!
-    // (Android TV's Leanback YouTube intent strips `&t=` on plain AppLink launches, whereas Lounge preserves `currentTime`!)
-    if (
-      yt.videoId &&
-      (queueMode !== "play_now" ||
-        (prefs.youtubeClient === "official" && startSec !== undefined && startSec > 0) ||
-        Boolean(tv.loungeScreenId))
-    ) {
-      let screenId = tv.loungeScreenId;
-      if (!screenId && prefs.youtubeClient === "official") {
-        screenId = await autoDiscoverYouTubeScreenId(tv.endpoints.ip, tv.endpoints.castPort, true);
-        if (screenId) {
-          tv = { ...tv, loungeScreenId: screenId };
-          await upsertPairedTv(tv, false);
+    // SmartTube routing: target SmartTube package explicitly over Wireless ADB if available,
+    // otherwise try SmartTube's registered custom URI scheme before generic HTTPS AppLink!
+    if (prefs.youtubeClient === "smarttube") {
+      const scanned = await getScannedAppsForTv(tv.id);
+      const scannedSmartTube = scanned.find(
+        (s) => SMARTTUBE_PACKAGE_CANDIDATES.includes(s.packageId) || s.packageId.toLowerCase().includes("smarttube")
+      );
+      const packagesToTry = scannedSmartTube ? [scannedSmartTube.packageId] : SMARTTUBE_PACKAGE_CANDIDATES;
+
+      if (adbPath && tv.endpoints.adbPort) {
+        for (const pkg of packagesToTry) {
+          try {
+            await openUrlViaAdb(adbPath, tv.endpoints.ip, yt.canonicalHttpsUrl, tv.endpoints.adbPort, pkg);
+            const desc =
+              yt.kind === "search"
+                ? `Searched SmartTube for "${yt.query}" on ${tv.name}`
+                : startSec
+                  ? `Playing in SmartTube at ${formatDuration(startSec)} on ${tv.name}`
+                  : `Opened SmartTube on ${tv.name}`;
+            return { summary: desc, tv };
+          } catch {
+            // Try next candidate or Remote v2
+          }
         }
       }
 
-      if (screenId) {
-        try {
-          await dispatchYouTubeQueueAction(screenId, queueMode, yt.videoId, {
-            startSeconds: startSec,
-            listId: yt.listId,
-          });
-          const label =
-            queueMode === "add_to_queue"
-              ? "Added YouTube video to TV queue"
-              : queueMode === "play_next"
-                ? "Queued YouTube video to Play Next"
-                : startSec
-                  ? `Playing YouTube video at ${formatDuration(startSec)}`
-                  : "Playing YouTube video";
-          return { summary: `${label} on ${tv.name}`, tv };
-        } catch {
-          if (queueMode !== "play_now") {
-            throw new Error(
-              "Could not reach YouTube TV queue. Open YouTube on the TV or link your 12-digit TV Code in 'YouTube TV Remote & Queue'."
-            );
+      const { client, updatedTv } = await connectResilientRemote(tv, 1400);
+      try {
+        const smartTubeSchemeUri = yt.canonicalHttpsUrl.replace(
+          /^https?:\/\/(?:www\.|music\.)?youtube\.com\//i,
+          "vnd.youtube.launch://"
+        );
+        const { rejectedByTv: schemeRejected } = await client.launchAppLink(smartTubeSchemeUri);
+        if (schemeRejected) {
+          const { rejectedByTv: vndRejected } = await client.launchAppLink(yt.vndUri);
+          if (vndRejected) {
+            await client.launchAppLink(yt.canonicalHttpsUrl);
           }
         }
-      } else if (queueMode !== "play_now") {
-        throw new Error(
-          "Link your TV in 'YouTube TV Remote & Queue' (or use Official YouTube) to use Add to Queue / Play Next."
-        );
+        const desc =
+          yt.kind === "search"
+            ? `Searched SmartTube for "${yt.query}" on ${updatedTv.name}`
+            : startSec
+              ? `Opened YouTube (${formatDuration(startSec)}) on ${updatedTv.name}`
+              : `Opened SmartTube on ${updatedTv.name}`;
+        return { summary: desc, tv: updatedTv };
+      } finally {
+        client.disconnect();
       }
     }
 
-    // Canonical HTTPS AppLink (`https://www.youtube.com/watch?v=<id>`) works reliably across all Google TV / Android TV builds!
+    // Official YouTube client: canonical HTTPS AppLink preserves `v`, `list`, and `t=<startSec>`
     const { client, updatedTv } = await connectResilientRemote(tv, 1400);
     try {
-      const targetUri = yt.canonicalHttpsUrl;
-      await client.launchAppLink(targetUri);
+      await client.launchAppLink(yt.canonicalHttpsUrl);
       const desc =
         yt.kind === "search"
-          ? `Searched YouTube for "${yt.query}"`
+          ? `Searched YouTube for "${yt.query}" on ${updatedTv.name}`
           : startSec
-            ? `Opened YouTube on ${updatedTv.name}`
+            ? `Opened YouTube at ${formatDuration(startSec)} on ${updatedTv.name}`
             : `Opened YouTube ${yt.kind} on ${updatedTv.name}`;
       return { summary: desc, tv: updatedTv };
     } finally {

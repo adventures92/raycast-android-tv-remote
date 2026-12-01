@@ -234,3 +234,16 @@ export function charToKeyCode(ch: string): RemoteKeyCode | undefined {
   }
   return CHAR_KEYCODE_MAP[ch];
 }
+
+/**
+ * Returns true only when every character in `text` can be injected via `RemoteKeyInject`
+ * without case folding (`A-Z` -> `a-z`) or dropping unsupported symbols/Unicode.
+ */
+export function canSendLosslessKeycodes(text: string): boolean {
+  for (const ch of text) {
+    if (ch >= "a" && ch <= "z") continue;
+    if (Object.prototype.hasOwnProperty.call(CHAR_KEYCODE_MAP, ch)) continue;
+    return false;
+  }
+  return true;
+}
