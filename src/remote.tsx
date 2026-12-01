@@ -35,6 +35,7 @@ import {
   connectResilientRemote,
   deliverSmartTextToTv,
   dispatchQuickRemoteAction,
+  executeSmartSystemAction,
   fetchRichTvStatus,
   launchScannedTvApp,
   launchTvApp,
@@ -58,6 +59,8 @@ const ACTION_LABELS: Partial<Record<RemoteActionName, string>> = {
   long_select: "● Hold OK",
   back: "↩ Back",
   home: "⌂ Home",
+  long_home: "⚙ Quick Panel",
+  menu: "☰ TV Menu",
   play_pause: "⏯ Play / Pause",
   volume_up: "🔊 Vol +",
   volume_down: "🔉 Vol −",
@@ -66,9 +69,14 @@ const ACTION_LABELS: Partial<Record<RemoteActionName, string>> = {
   rewind: "⏪ Rewind",
   fast_forward: "⏩ Fast-Fwd",
   tv_input: "HDMI Input",
+  hdmi_1: "HDMI 1",
+  hdmi_2: "HDMI 2",
+  hdmi_3: "HDMI 3",
+  hdmi_4: "HDMI 4",
   settings: "⚙ Settings",
   wakeup: "⚡ Wake",
   sleep: "☾ Sleep",
+  power_toggle: "⏻ Power",
 };
 
 export default function RemoteCommand() {
@@ -252,12 +260,27 @@ export default function RemoteCommand() {
             ? clientRef.current
             : await ensureConnectedClient(activeTv);
 
-        await client.sendAction(action);
+        if (
+          action === "sleep" ||
+          action === "settings" ||
+          action === "tv_input" ||
+          action === "hdmi_1" ||
+          action === "hdmi_2" ||
+          action === "hdmi_3" ||
+          action === "hdmi_4"
+        ) {
+          await executeSmartSystemAction(action, activeTv, client);
+        } else {
+          await client.sendAction(action);
+        }
 
         // Update visual HUD & local telemetry ONLY after the socket frame write succeeded!
         flashHudFeedback(action);
 
-        if (action === "mute") {
+        if (action === "sleep" || action === "power_toggle") {
+          setLiveState((prev) => (prev ? { ...prev, poweredOn: false } : prev));
+          setCastSnap((prev) => (prev ? { ...prev, poweredOn: false } : prev));
+        } else if (action === "mute") {
           setCastSnap((prev) => (prev ? { ...prev, volumeMuted: !prev.volumeMuted } : prev));
           setLiveState((prev) => (prev ? { ...prev, volumeMuted: !prev.volumeMuted } : prev));
         } else if (action === "volume_up") {
@@ -287,11 +310,18 @@ export default function RemoteCommand() {
   useEffect(() => {
     if (mode !== "remote" || !searchText) return;
 
-    const ch = searchText.slice(-1).toLowerCase();
+    const rawChar = searchText.slice(-1);
+    const ch = rawChar.toLowerCase();
     setSearchText("");
 
     if (ch === "/") {
       setMode("search");
+      return;
+    }
+
+    // Shift+H or Shift+O triggers Long-Press Home (Google TV Quick Settings & Inputs sidebar)
+    if (rawChar === "H" || rawChar === "O") {
+      sendKey("long_home");
       return;
     }
 
@@ -329,6 +359,10 @@ export default function RemoteCommand() {
       ".": "fast_forward",
       c: "captions",
       i: "tv_input",
+      "1": "hdmi_1",
+      "2": "hdmi_2",
+      "3": "hdmi_3",
+      "4": "hdmi_4",
       o: "settings",
       p: liveState?.poweredOn === false ? "wakeup" : "sleep",
     };
@@ -490,10 +524,22 @@ export default function RemoteCommand() {
           onAction={() => sendKey("home")}
         />
         <Action
+          title="Quick Settings & Inputs Sidebar (Hold Home)"
+          icon={Icon.Sidebar}
+          shortcut={{ modifiers: ["opt"], key: "h" }}
+          onAction={() => sendKey("long_home")}
+        />
+        <Action
           title="TV Settings"
           icon={Icon.Gear}
           shortcut={{ modifiers: ["opt"], key: "s" }}
           onAction={() => sendKey("settings")}
+        />
+        <Action
+          title="HDMI Input Switcher"
+          icon={Icon.Plug}
+          shortcut={{ modifiers: ["opt"], key: "i" }}
+          onAction={() => sendKey("tv_input")}
         />
         <Action
           title={poweredOn ? "Put TV to Sleep" : "Wake TV"}
@@ -786,11 +832,42 @@ export default function RemoteCommand() {
             id="cmd-settings"
             title="TV Settings"
             icon={{ source: Icon.Gear, tintColor: Color.SecondaryText }}
-            accessories={[{ tag: "O  /  ⌥S" }]}
+            accessories={[{ tag: "O  •  ⇧H" }]}
             detail={sharedDetailPane}
             actions={
               <ActionPanel>
                 <Action title="Open TV Settings" icon={Icon.Gear} onAction={() => sendKey("settings")} />
+                <Action
+                  title="Open Quick Settings Drawer (Hold Home)"
+                  icon={Icon.Sidebar}
+                  onAction={() => sendKey("long_home")}
+                />
+                <Action title="Open OEM Menu Overlay" icon={Icon.List} onAction={() => sendKey("menu")} />
+                {renderGlobalShortcuts()}
+              </ActionPanel>
+            }
+          />
+        )}
+
+        {matchesFilter("HDMI Input Source Port 1 2 3 4") && (
+          <List.Item
+            id="cmd-input"
+            title="HDMI / TV Input"
+            icon={{ source: Icon.Plug, tintColor: Color.SecondaryText }}
+            accessories={[{ tag: "I  •  1–4" }]}
+            detail={sharedDetailPane}
+            actions={
+              <ActionPanel>
+                <Action title="Open TV Input Switcher" icon={Icon.Plug} onAction={() => sendKey("tv_input")} />
+                <Action
+                  title="Open Quick Settings & Inputs Sidebar (Hold Home)"
+                  icon={Icon.Sidebar}
+                  onAction={() => sendKey("long_home")}
+                />
+                <Action title="Switch to HDMI 1" icon={Icon.Plug} onAction={() => sendKey("hdmi_1")} />
+                <Action title="Switch to HDMI 2" icon={Icon.Plug} onAction={() => sendKey("hdmi_2")} />
+                <Action title="Switch to HDMI 3" icon={Icon.Plug} onAction={() => sendKey("hdmi_3")} />
+                <Action title="Switch to HDMI 4" icon={Icon.Plug} onAction={() => sendKey("hdmi_4")} />
                 {renderGlobalShortcuts()}
               </ActionPanel>
             }

@@ -122,6 +122,7 @@ export type RemoteActionName =
   | "long_select"
   | "back"
   | "home"
+  | "long_home"
   | "menu"
   | "app_switch"
   | "play_pause"
@@ -153,7 +154,7 @@ export type RemoteActionName =
   | "channel_down"
   | "backspace";
 
-export const ACTION_TO_KEYCODE: Record<Exclude<RemoteActionName, "long_select">, RemoteKeyCode> = {
+export const ACTION_TO_KEYCODE: Record<Exclude<RemoteActionName, "long_select" | "long_home">, RemoteKeyCode> = {
   up: RemoteKeyCode.KEYCODE_DPAD_UP,
   down: RemoteKeyCode.KEYCODE_DPAD_DOWN,
   left: RemoteKeyCode.KEYCODE_DPAD_LEFT,

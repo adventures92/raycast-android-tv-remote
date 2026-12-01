@@ -324,6 +324,54 @@ export async function launchSonyBraviaApp(tvIp: string, sonyUri: string, psk?: s
   }
 }
 
+export async function setSonyBraviaPower(tvIp: string, status: boolean, psk?: string): Promise<boolean> {
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 1200);
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (psk?.trim()) headers["X-Auth-PSK"] = psk.trim();
+    const res = await fetch(`http://${tvIp}/sony/system`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        method: "setPowerStatus",
+        id: 55,
+        params: [{ status }],
+        version: "1.0",
+      }),
+      signal: ctrl.signal,
+    });
+    clearTimeout(timer);
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function switchSonyBraviaHdmi(tvIp: string, hdmiPort1To4: number, psk?: string): Promise<boolean> {
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 1200);
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (psk?.trim()) headers["X-Auth-PSK"] = psk.trim();
+    const res = await fetch(`http://${tvIp}/sony/avContent`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        method: "setPlayContent",
+        id: 101,
+        params: [{ uri: `extInput:hdmi?port=${hdmiPort1To4}` }],
+        version: "1.0",
+      }),
+      signal: ctrl.signal,
+    });
+    clearTimeout(timer);
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 export async function scanInstalledAppsViaAdb(
   adbPath: string,
   tvIp: string,
@@ -471,4 +519,21 @@ export async function openUrlViaAdb(
     args.push(packageName);
   }
   await runAdb(adbPath, args, 5000);
+}
+
+export async function openSettingsViaAdb(adbPath: string, tvIp: string, adbPort: number): Promise<void> {
+  const serial = `${tvIp}:${adbPort}`;
+  await runAdb(adbPath, ["connect", serial], 2200);
+  await runAdb(adbPath, ["-s", serial, "shell", "am", "start", "-W", "-a", "android.settings.SETTINGS"], 4000);
+}
+
+export async function sendKeyEventViaAdb(
+  adbPath: string,
+  tvIp: string,
+  adbPort: number,
+  keyCode: number
+): Promise<void> {
+  const serial = `${tvIp}:${adbPort}`;
+  await runAdb(adbPath, ["connect", serial], 2200);
+  await runAdb(adbPath, ["-s", serial, "shell", "input", "keyevent", String(keyCode)], 3000);
 }

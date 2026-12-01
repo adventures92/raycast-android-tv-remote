@@ -4,13 +4,17 @@ import {
   ScannedTvApp,
   launchScannedAppViaAdb,
   launchSonyBraviaApp,
+  openSettingsViaAdb,
   openUrlViaAdb,
   resolveAdbBinaryPath,
+  sendKeyEventViaAdb,
   sendTextViaAdb,
+  setSonyBraviaPower,
+  switchSonyBraviaHdmi,
 } from "../protocols/adb/adb-scanner";
 import { CastNowPlayingStatus, CastV2Client } from "../protocols/cast-v2/cast-client";
 import { getOrCreateClientCertificate } from "../protocols/remote-v2/cert-gen";
-import { RemoteActionName, RemoteKeyCode } from "../protocols/remote-v2/keycodes";
+import { ACTION_TO_KEYCODE, RemoteActionName, RemoteKeyCode } from "../protocols/remote-v2/keycodes";
 import { AtvRemoteClient, CertMismatchError } from "../protocols/remote-v2/remote-client";
 import {
   isLikelyYouTubeUrl,
@@ -155,6 +159,106 @@ export async function setTvMutedState(
   }
 }
 
+/**
+ * Executes `sleep`, `settings`, `tv_input`, or `hdmi_1..4` using the most reliable multi-protocol path
+ * across Xiaomi Mi TV, TCL, Hisense, Sony Bravia, Shield, and Google TV devices.
+ */
+export async function executeSmartSystemAction(
+  action: "sleep" | "settings" | "tv_input" | "hdmi_1" | "hdmi_2" | "hdmi_3" | "hdmi_4",
+  targetTv: UnifiedDeviceRecord,
+  existingClient?: AtvRemoteClient | null
+): Promise<void> {
+  const prefs = getPreferenceValues<Preferences>();
+  const adbPath = resolveAdbBinaryPath(prefs.adbPath);
+
+  if (action === "sleep") {
+    const sonyPsk = await getSonyPsk(targetTv.id);
+    if (sonyPsk) {
+      const ok = await setSonyBraviaPower(targetTv.endpoints.ip, false, sonyPsk);
+      if (ok) return;
+    }
+
+    let ownClient = false;
+    let client = existingClient ?? null;
+    if (!client || !client.isConnected) {
+      const conn = await connectResilientRemote(targetTv, 1300);
+      client = conn.client;
+      ownClient = true;
+    }
+    try {
+      if (ownClient) {
+        await new Promise((r) => setTimeout(r, 60));
+      }
+      // If already in standby, do nothing so `sleep` remains strictly idempotent
+      if (client.state.poweredOn === false) {
+        return;
+      }
+      // Many OEMs (Xiaomi, TCL, Hisense) ignore KEYCODE_SLEEP (223) over Remote v2 and require KEYCODE_POWER (26)
+      await client.sendAction("power_toggle");
+    } finally {
+      if (ownClient) client.disconnect();
+    }
+    return;
+  }
+
+  if (action === "settings") {
+    if (adbPath && targetTv.endpoints.adbPort) {
+      try {
+        await openSettingsViaAdb(adbPath, targetTv.endpoints.ip, targetTv.endpoints.adbPort);
+        return;
+      } catch {
+        // Fall back to Remote v2
+      }
+    }
+
+    let ownClient = false;
+    let client = existingClient ?? null;
+    if (!client || !client.isConnected) {
+      const conn = await connectResilientRemote(targetTv, 1300);
+      client = conn.client;
+      ownClient = true;
+    }
+    try {
+      await client.sendAction("settings");
+    } finally {
+      if (ownClient) client.disconnect();
+    }
+    return;
+  }
+
+  // `tv_input` or `hdmi_1`..`hdmi_4`
+  const hdmiMatch = action.match(/^hdmi_([1-4])$/);
+  if (hdmiMatch) {
+    const portNum = parseInt(hdmiMatch[1], 10);
+    const sonyPsk = await getSonyPsk(targetTv.id);
+    const sonyOk = await switchSonyBraviaHdmi(targetTv.endpoints.ip, portNum, sonyPsk);
+    if (sonyOk) return;
+  }
+
+  const keyCode = ACTION_TO_KEYCODE[action];
+  if (adbPath && targetTv.endpoints.adbPort) {
+    try {
+      await sendKeyEventViaAdb(adbPath, targetTv.endpoints.ip, targetTv.endpoints.adbPort, keyCode);
+      return;
+    } catch {
+      // Fall back to Remote v2
+    }
+  }
+
+  let ownClient = false;
+  let client = existingClient ?? null;
+  if (!client || !client.isConnected) {
+    const conn = await connectResilientRemote(targetTv, 1300);
+    client = conn.client;
+    ownClient = true;
+  }
+  try {
+    await client.sendAction(action);
+  } finally {
+    if (ownClient) client.disconnect();
+  }
+}
+
 export async function dispatchQuickRemoteAction(
   action: RemoteActionName,
   targetTv?: UnifiedDeviceRecord
@@ -191,6 +295,19 @@ export async function dispatchQuickRemoteAction(
       }
     }
     return { tv: finalTv, coalesced: false };
+  }
+
+  if (
+    action === "sleep" ||
+    action === "settings" ||
+    action === "tv_input" ||
+    action === "hdmi_1" ||
+    action === "hdmi_2" ||
+    action === "hdmi_3" ||
+    action === "hdmi_4"
+  ) {
+    await executeSmartSystemAction(action, tv);
+    return { tv, coalesced: false };
   }
 
   let latestTv = tv;

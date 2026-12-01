@@ -277,6 +277,10 @@ export class AtvRemoteClient extends EventEmitter {
       await this.longPressKey(RemoteKeyCode.KEYCODE_DPAD_CENTER, 550);
       return;
     }
+    if (action === "long_home") {
+      await this.longPressKey(RemoteKeyCode.KEYCODE_HOME, 650);
+      return;
+    }
     const keyCode = ACTION_TO_KEYCODE[action];
     await this.sendKey(keyCode, RemoteDirection.SHORT);
   }
